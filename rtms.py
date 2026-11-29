@@ -155,6 +155,65 @@ def months_back(n: int, today: date) -> list[str]:
     return out
 
 
+# 공공데이터포털 resultCode → 원인 안내 (2026-11-29 추가)
+# 04 등은 포털·국토부 쪽 점검/장애라 인증키를 바꿔도 해결되지 않는다.
+_CODE_HINTS = {
+    "01": "제공기관(국토부) 서버 오류",
+    "02": "제공기관(국토부) DB 오류",
+    "04": "포털이 국토부 서버에 연결하지 못함(HTTP 에러)",
+    "05": "제공기관(국토부) 서버 응답 시간 초과",
+    "99": "원인 미상 오류",
+    "10": "요청 값이 잘못됨(지역코드·계약년월 확인)",
+    "11": "필수 요청 값 누락",
+    "12": "서비스가 없거나 폐기됨(BASE 주소·서비스 변경 확인)",
+    "20": "서비스 접근 거부(활용신청 승인 상태 확인)",
+    "21": "인증키 일시 사용 중지",
+    "22": "하루 호출 한도 초과(다음 날 다시 실행)",
+    "30": "등록되지 않은 인증키(MOLIT_SERVICE_KEY 확인)",
+    "31": "활용 기간 만료(활용신청 연장 필요)",
+    "32": "등록되지 않은 IP",
+}
+_OUTAGE_CODES = {"01", "02", "04", "05", "99"}
+_KEY_CODES = {"20", "21", "30", "31", "32"}
+
+
+def diagnose(errors: list[str]) -> str:
+    """실패 메시지들에서 오류 코드를 모아 원인 안내 문구를 만든다."""
+    codes: dict[str, int] = defaultdict(int)
+    for e in errors:
+        m = re.search(r"API 오류 \[(\d+)\]", e)
+        if m:
+            codes[m.group(1)] += 1
+        elif re.search(r"HTTP Error 5\d\d|timed out|URLError|조회 실패", e):
+            codes["네트워크/5xx"] += 1
+        else:
+            codes["기타"] += 1
+    summary = " · ".join(f"[{c}] {n}건" for c, n in sorted(codes.items(), key=lambda x: -x[1]))
+    top = max(codes, key=codes.get) if codes else ""
+    if top in _OUTAGE_CODES or top == "네트워크/5xx":
+        advice = ("공공데이터포털·국토부 쪽 점검이나 장애로 보입니다. 인증키 문제는 아닙니다. "
+                  "data.go.kr 공지사항(https://www.data.go.kr/bbs/ntc/selectNoticeListView.do)에서 "
+                  "정기점검 일정을 확인하고, 점검이 끝난 뒤 다시 실행하세요.")
+    elif top in _KEY_CODES:
+        advice = ("인증키·활용신청 문제입니다. data.go.kr 마이페이지에서 활용신청 상태·기간과 "
+                  "GitHub Secrets 의 MOLIT_SERVICE_KEY 를 확인하세요.")
+    elif top == "22":
+        advice = "하루 호출 한도를 넘었습니다. 다음 날 다시 실행하거나 수동 실행 횟수를 줄이세요."
+    elif top == "12":
+        advice = "API 서비스 주소가 바뀌었거나 폐기됐을 수 있습니다. data.go.kr 해당 API 페이지를 확인하세요."
+    else:
+        advice = "오류 코드가 알려진 유형이 아닙니다. 아래 첫 오류 원문을 확인하세요."
+    label = _CODE_HINTS.get(top, top)
+    return f"오류 코드 분포: {summary}\n가장 많은 오류: [{top}] {label}\n→ {advice}"
+
+
+def _annotate(title: str, text: str) -> None:
+    """GitHub Actions 실행 요약 화면에 원인이 바로 보이도록 오류 주석을 남긴다."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        one_line = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print(f"::error title={title}::{one_line}", flush=True)
+
+
 def collect(service_key: str, regions: list[dict], months: list[str],
             workers: int = 3) -> tuple[list[dict], list[str]]:
     """전 구간을 수집한다. (결과, 실패목록) 을 돌려준다."""
@@ -190,8 +249,10 @@ def collect(service_key: str, regions: list[dict], months: list[str],
             results.extend(chunk)
 
     if errors and len(errors) == total:
+        hint = diagnose(errors)
+        _annotate("실거래 수집 실패 — 모든 요청 실패", hint + "\n첫 오류: " + errors[0])
         raise SystemExit(
-            "모든 요청이 실패했습니다. 인증키 또는 활용신청 상태를 확인하세요.\n" + errors[0])
+            "모든 요청이 실패했습니다.\n" + hint + "\n첫 오류: " + errors[0])
 
     return results, errors
 
@@ -404,6 +465,9 @@ def main() -> None:
         print(f"\n[중단] {len(errors)}개 구간을 끝내 가져오지 못했습니다.", file=sys.stderr)
         for e in errors[:5]:
             print("       " + e, file=sys.stderr)
+        hint = diagnose(errors)
+        print("       " + hint.replace("\n", "\n       "), file=sys.stderr)
+        _annotate(f"실거래 수집 중단 — {len(errors)}개 구간 실패", hint + "\n첫 오류: " + errors[0])
         raise SystemExit(
             "\n일부 구간이 빠진 채로 스냅샷을 저장하면, 다음 실행 때 그 거래들이\n"
             "전부 '신규 등록'으로 잘못 잡힙니다. 그래서 저장하지 않고 멈춥니다.\n"
