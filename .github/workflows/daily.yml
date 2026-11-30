@@ -79,7 +79,7 @@ jobs:
       - name: KB 주간 원자료 (실패해도 계속)
         if: always()
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: python kb_weekly.py
       - name: 결과 커밋
         if: steps.guard.outputs.done != 'true'
