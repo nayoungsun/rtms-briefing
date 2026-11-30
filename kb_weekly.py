@@ -1,4 +1,5 @@
-# KB부동산 주간 원자료(매매지수 서울·경기, 매수우위지수, 매매거래지수)를 kb/ 에 원문 그대로 저장한다.
+# KB부동산 주간 원자료(매매지수 서울·경기, 매수우위지수, 매매거래지수)와 월간 원자료(서울 25구 매매지수, 규모별 매매지수)를
+# kb/ 에 원문 그대로 저장한다.
 # 실거래 흐름판 주간 예약 작업이 raw.githubusercontent.com 에서 이 파일을 읽어 검산한다.
 # 받기에 실패하면 기존 파일을 그대로 두고 kb/meta.json 에 실패 사유만 적는다.
 import json, os, time, urllib.parse, urllib.request
@@ -10,6 +11,10 @@ JOBS = {
     'priceIndex_41': ('priceIndex', {'월간주간구분코드': '02', '매물종별구분': '01', '매매전세코드': '01', '지역코드': '41', '기간': '1'}),
     'makt_01': ('maktTrnd', {'메뉴코드': '01', '월간주간구분코드': '02', '지역코드': '', '기간': '1'}),
     'makt_02': ('maktTrnd', {'메뉴코드': '02', '월간주간구분코드': '02', '지역코드': '', '기간': '1'}),
+    # 월간(2026-11-30 추가): 서울 25구 매매지수 전체 기간, 규모별(전용면적별) 매매지수 전체 기간 + 최근 1년(날짜 맞춤용)
+    'priceIndex_m11': ('priceIndex', {'월간주간구분코드': '01', '매물종별구분': '01', '매매전세코드': '01', '지역코드': '11'}),
+    'size_m': ('prcIndxPerSqrmsr', {'메뉴코드': '2', '월간주간구분코드': '01', '매물종별구분': '01', '면적별코드': '02', '매매전세코드': '01'}),
+    'size_m1': ('prcIndxPerSqrmsr', {'메뉴코드': '2', '월간주간구분코드': '01', '매물종별구분': '01', '면적별코드': '02', '매매전세코드': '01', '기간': '1'}),
 }
 HDR = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36',
@@ -39,6 +44,11 @@ for name, (ep, params) in JOBS.items():
             data = body['data']
             if ep == 'priceIndex':
                 info = {'업데이트일자': data.get('업데이트일자'), 'last_date': data['날짜리스트'][-1], 'n_regions': len(data['데이터리스트'])}
+            elif ep == 'prcIndxPerSqrmsr':
+                dl = data.get('날짜리스트') or []
+                if not data.get('데이터리스트'):
+                    raise ValueError('empty 데이터리스트')
+                info = {'업데이트일자': data.get('업데이트일자'), 'last_date': dl[-1] if dl else None, 'n_dates': len(dl), 'n_regions': len(data['데이터리스트'])}
             else:
                 info = {'n_regions': len(data) if isinstance(data, list) else None}
             with open('kb/%s.json' % name, 'w', encoding='utf-8') as f:
@@ -54,6 +64,7 @@ for name, (ep, params) in JOBS.items():
         prev = meta.get(name, {})
         meta[name] = dict(prev, ok=False, last_error=err, failed_at=now)
     print(name, meta[name])
+    json.dump(meta, open(meta_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)  # 작업마다 바로 저장(시간 초과로 끊겨도 앞의 결과는 남게)
 meta['run_at'] = now
 json.dump(meta, open(meta_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 print('ALL_OK' if ok_all else 'SOME_FAILED')
