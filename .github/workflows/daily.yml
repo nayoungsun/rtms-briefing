@@ -75,6 +75,15 @@ jobs:
       - name: 관심 후보 장부 focus (실패해도 계속)
         continue-on-error: true
         run: python focus_stats.py
+      # 아파트 전월세 실거래 통계(2026-12-04 추가) — 원장 보관함(ledger/)을 읽어 전세가율을 내므로 ledger_export.py 다음.
+      # 6일 안에 성공했으면 스스로 건너뛴다(일주일에 한 번 받음). 전월세 API 활용신청이 안 돼 있으면 rent/meta.json에 사유만 남긴다.
+      - name: 전월세 실거래 통계 (실패해도 계속)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          MOLIT_SERVICE_KEY: ${{ secrets.MOLIT_SERVICE_KEY }}
+        run: python rent_stats.py
       # KB부동산 주간 원자료(매매지수·매수우위·매매거래) — 실거래 흐름판 토요일 주간 갱신이 kb/ 를 읽는다
       - name: KB 주간 원자료 (실패해도 계속)
         if: always()
@@ -92,6 +101,7 @@ jobs:
           git add ledger stats || true
           git add focus_*.json || true
           git add kb || true
+          git add rent || true
           if git diff --staged --quiet; then
             echo "변경 없음"
           else
@@ -99,7 +109,7 @@ jobs:
             git push || { git pull --rebase && git push; }
           fi
 
-      # 실거래 수집이 이미 끝났거나(예비 시각·수동 실행) 실패한 실행에서도 KB 원자료만은 커밋한다
+      # 실거래 수집이 이미 끝났거나(예비 시각·수동 실행) 실패한 실행에서도 KB 원자료·전월세 통계만은 커밋한다
       # (정상 실행이면 위 「결과 커밋」이 kb/까지 커밋해 여기서는 "KB 변경 없음"으로 끝난다)
       - name: KB 원자료만 커밋
         if: always()
@@ -107,9 +117,10 @@ jobs:
           git config user.name  "rtms-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add kb || true
+          git add rent || true
           if git diff --staged --quiet; then
             echo "KB 변경 없음"
           else
-            git commit -m "KB 주간 원자료 $(TZ=Asia/Seoul date +%Y-%m-%d)"
+            git commit -m "KB 원자료·전월세 통계 $(TZ=Asia/Seoul date +%Y-%m-%d)"
             git push || { git pull --rebase && git push; }
           fi
