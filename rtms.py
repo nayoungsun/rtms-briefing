@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import base64
+import http.client
 import gzip
 import json
 import os
@@ -97,11 +98,15 @@ def fetch_month(service_key: str, lawd_cd: str, deal_ymd: str,
                     time.sleep(wait)
                     continue
                 raise RuntimeError(f"{lawd_cd}/{deal_ymd} 조회 실패: {exc}") from exc
-            except (URLError, TimeoutError) as exc:
+            except (URLError, TimeoutError, http.client.HTTPException,
+                    ConnectionError) as exc:
+                # 2026-12-22: 서버가 응답 없이 연결을 끊는 경우(RemoteDisconnected 등)도
+                # 재시도 대상으로 본다. 예전에는 이 오류가 잡히지 않아 수집 전체가 멈췄다.
                 last_exc = exc
                 time.sleep(min(30.0, 2.0 * (attempt + 1)))
         if body is None:
-            raise RuntimeError(f"{lawd_cd}/{deal_ymd} 조회 실패({retries}회 재시도): {last_exc}")
+            raise RuntimeError(f"{lawd_cd}/{deal_ymd} 조회 실패({retries}회 재시도): "
+                               f"{type(last_exc).__name__}: {last_exc}")
 
         try:
             root = ET.fromstring(body)
@@ -184,7 +189,8 @@ def diagnose(errors: list[str]) -> str:
         m = re.search(r"API 오류 \[(\d+)\]", e)
         if m:
             codes[m.group(1)] += 1
-        elif re.search(r"HTTP Error 5\d\d|timed out|URLError|조회 실패", e):
+        elif re.search(r"HTTP Error 5\d\d|timed out|URLError|RemoteDisconnected|"
+                       r"Connection|HTTPException|IncompleteRead|조회 실패", e):
             codes["네트워크/5xx"] += 1
         else:
             codes["기타"] += 1
@@ -230,6 +236,9 @@ def collect(service_key: str, regions: list[dict], months: list[str],
             rows = fetch_month(service_key, region["code"], ym)
         except RuntimeError as exc:
             errors.append(str(exc))
+            rows = []
+        except Exception as exc:   # 2026-12-22: 예상 못 한 오류도 실패 목록에 넣어 원인 안내가 남게 한다
+            errors.append(f"{region['code']}/{ym} 조회 실패: {type(exc).__name__}: {exc}")
             rows = []
         else:
             for row in rows:
