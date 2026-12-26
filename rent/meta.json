@@ -1,12 +1,12 @@
 {
- "run_at": "2026-12-20T08:53:00+09:00",
+ "run_at": "2026-12-26T10:09:13+09:00",
  "ok": true,
- "ok_at": "2026-12-20T08:53:00+09:00",
+ "ok_at": "2026-12-26T10:09:13+09:00",
  "last_error": "Remote end closed connection without response; Remote end closed connection without response; Remote end closed connection without response",
  "fetched": [
   "202610",
   "202611",
   "202612"
  ],
- "rows": 52653
+ "rows": 62223
 }
